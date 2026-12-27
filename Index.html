@@ -18,6 +18,8 @@ button{border:0;background:#ff7a3c;color:#fff;font-weight:bold;cursor:pointer;mi
 .bar{height:14px;background:#263646;border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:#ff7a3c}
 .small{color:#c9d4dc;font-size:14px}.tag{display:inline-block;background:#26384a;padding:5px 10px;border-radius:99px;margin:3px}
 </style>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 </head>
 <body><div class="wrap">
 <h1>TỬ KHẢO</h1><div class="sub">60 ĐIỂM MUA MẠNG</div>
@@ -65,7 +67,7 @@ function genQ(level){
 function makeQ(q,ans,wrongs){const opts=[ans,...wrongs].sort(()=>Math.random()-.5);return{q,ans,opts}}
 let db=JSON.parse(localStorage.getItem('tukhao_db')||'{"users":{}}');
 let me=localStorage.getItem('tukhao_me')||'';
-function save(){localStorage.setItem('tukhao_db',JSON.stringify(db))}
+function save(){localStorage.setItem('tukhao_db',JSON.stringify(db)); if(typeof syncOnline==='function') syncOnline();}
 function hash(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return String(h)}
 function user(){return db.users[me]}
 function rating(p){return p>=220?'S':p>=170?'A':p>=120?'B':p>=70?'C':'D'}
@@ -121,7 +123,9 @@ function showMenu(){
  ${[1,2,3,4,5].map(i=>`<div class="pick" onclick="startQuiz(${i})"><div class="emoji">${i<=c.unlocked?'📝':'🔒'}</div><b>Phó bản ${i}</b><p class="small">${c.cleared[i]?'Đã qua · '+c.cleared[i]+' điểm':i<=c.unlocked?'10 câu · cần 60 điểm':'Qua phó bản trước để mở'}</p></div>`).join('')}
  </div></div>
  <div class="card"><h2>Chiến khu hành tinh</h2><p class="small">Đấu bot theo lượt. Thắng nhận điểm trao đổi.</p>
- <button style="width:100%" onclick="startWar()">⚔️ VÀO CHIẾN KHU</button></div>`;
+ <button style="width:100%" onclick="startWar()">⚔️ VÀO CHIẾN KHU</button></div>
+ <div class="card"><h2>Dữ liệu online</h2><p class="small">Bảng xếp hạng chung và người đang online.</p>
+ <button style="width:100%" onclick="showOnline()">🌐 BẢNG XẾP HẠNG ONLINE</button></div>`;
 }
 function logout(){me='';localStorage.removeItem('tukhao_me');showAuth()}
 let quiz=null;
@@ -181,6 +185,66 @@ function warAct(a){
  if(war.php<=0){$('app').innerHTML=`<div class="card" style="text-align:center"><div class="emoji">💀</div><h2>THẤT BẠI</h2><p>Bot ${war.bot.n} thắng trận này.</p><button onclick="showMenu()">VỀ MENU</button></div>`;return}
  showWar();
 }
+
+// ===== DỮ LIỆU ONLINE (Firebase Firestore) =====
+// Cấu hình Firebase project tukhao (đã kết nối).
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBGsZpcTwT9qs0r8kCAywJ4Aoz_To43oOU",
+  authDomain: "tukhao.firebaseapp.com",
+  projectId: "tukhao",
+  storageBucket: "tukhao.firebasestorage.app",
+  messagingSenderId: "187289067273",
+  appId: "1:187289067273:web:11e38fe4fed0d9cdec3dd8"
+};
+let dbOnline = null;
+try {
+  if (FIREBASE_CONFIG.apiKey !== "DAN_VAO_DAY" && window.firebase) {
+    firebase.initializeApp(FIREBASE_CONFIG);
+    dbOnline = firebase.firestore();
+  }
+} catch(e) { dbOnline = null; }
+
+async function syncOnline(){
+  if(!dbOnline || !me || !user() || !user().char) return;
+  const c = user().char;
+  try {
+    await dbOnline.collection('players').doc(me).set({
+      name: c.name, gender: c.gender, planet: PLANETS[c.planet].n,
+      points: c.points, exchange: c.exchange, wins: c.wins,
+      rating: rating(c.points), lastSeen: Date.now()
+    }, {merge:true});
+  } catch(e){}
+}
+setInterval(syncOnline, 30000);
+
+async function showOnline(){
+  if(!dbOnline){
+    $('app').innerHTML = `<div class="card"><h2>🌐 Dữ liệu online</h2>
+    <p>Chưa kết nối kho dữ liệu online. Game vẫn chơi offline bình thường.</p>
+    <button onclick="showMenu()">VỀ MENU</button></div>`;
+    return;
+  }
+  $('app').innerHTML = `<div class="card"><h2>🌐 Đang tải dữ liệu online...</h2></div>`;
+  try {
+    await syncOnline();
+    const snap = await dbOnline.collection('players').orderBy('points','desc').limit(50).get();
+    const now = Date.now(); let rows='', onlineCount=0, rank=0;
+    snap.forEach(doc=>{
+      const d = doc.data(); rank++;
+      const on = now - (d.lastSeen||0) < 90000; if(on) onlineCount++;
+      rows += `<tr><td>${rank}</td><td>${on?'🟢':'⚪'} ${d.name||doc.id}</td><td>${d.planet||''}</td><td>${d.rating||''}</td><td>${d.points||0}</td><td>${d.wins||0}</td></tr>`;
+    });
+    $('app').innerHTML = `<div class="card"><h2>🏆 Bảng xếp hạng online</h2>
+    <p class="small">Đang online: <b>${onlineCount}</b> thí sinh</p>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+    <tr><th>#</th><th>Thí sinh</th><th>Hành tinh</th><th>Hạng</th><th>Điểm</th><th>Thắng</th></tr>${rows}</table></div>
+    <br><button onclick="showMenu()">VỀ MENU</button></div>`;
+  } catch(e){
+    $('app').innerHTML = `<div class="card"><h2>🌐 Lỗi tải dữ liệu online</h2><p class="small">${e.message}</p>
+    <button onclick="showMenu()">VỀ MENU</button></div>`;
+  }
+}
+
 if(me&&db.users[me]){user().char?showMenu():showCreate()}else showAuth();
 </script>
 </body>
